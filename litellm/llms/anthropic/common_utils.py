@@ -287,7 +287,7 @@ class AnthropicModelInfo(BaseLLMModelInfo):
 
     def get_anthropic_headers(
         self,
-        api_key: str,
+        api_key: Optional[str] = None,
         anthropic_version: Optional[str] = None,
         computer_tool_used: Optional[str] = None,
         prompt_caching_set: bool = False,
@@ -303,7 +303,20 @@ class AnthropicModelInfo(BaseLLMModelInfo):
         user_anthropic_beta_headers: Optional[List[str]] = None,
         code_execution_tool_used: bool = False,
         container_with_skills_used: bool = False,
+        oauth_token: Optional[str] = None,
     ) -> dict:
+        """
+        Build headers for Anthropic API requests.
+
+        Supports two authentication methods:
+        1. OAuth/Bearer token (oauth_token) - for Claude Code Max subscription
+        2. API key (api_key) - standard Anthropic API authentication
+
+        When oauth_token is provided, uses "Authorization: Bearer <token>" header.
+        Otherwise, uses "x-api-key: <api_key>" header.
+        
+        Note: At least one of oauth_token or api_key should be provided.
+        """
         betas = set()
         if prompt_caching_set:
             betas.add("prompt-caching-2024-07-31")
@@ -337,10 +350,20 @@ class AnthropicModelInfo(BaseLLMModelInfo):
 
         headers = {
             "anthropic-version": anthropic_version or "2023-06-01",
-            "x-api-key": api_key,
             "accept": "application/json",
             "content-type": "application/json",
         }
+
+        # Use OAuth Bearer token if provided (Claude Code Max subscription)
+        # Otherwise fall back to API key authentication
+        # Only set auth header if we have credentials
+        if oauth_token:
+            headers["Authorization"] = f"Bearer {oauth_token}"
+            # OAuth requires the oauth beta header to be enabled
+            betas.add("oauth-2025-04-20")
+        elif api_key:
+            headers["x-api-key"] = api_key
+        # If neither is provided, no auth header is set (caller should validate)
 
         if user_anthropic_beta_headers is not None:
             betas.update(user_anthropic_beta_headers)
@@ -366,9 +389,16 @@ class AnthropicModelInfo(BaseLLMModelInfo):
         api_key: Optional[str] = None,
         api_base: Optional[str] = None,
     ) -> Dict:
-        if api_key is None:
+        # Check for OAuth token first (Claude Code Max subscription)
+        # OAuth token takes priority over API key
+        oauth_token = self.get_oauth_token()
+
+        # Require either OAuth token or API key (check truthiness, not just None)
+        if not oauth_token and not api_key:
             raise litellm.AuthenticationError(
-                message="Missing Anthropic API Key - A call is being made to anthropic but no key is set either in the environment variables or via params. Please set `ANTHROPIC_API_KEY` in your environment vars",
+                message="Missing Anthropic credentials - A call is being made to anthropic but no credentials are set. "
+                "Please set either `ANTHROPIC_OAUTH_TOKEN` (for Claude Code Max subscription) or "
+                "`ANTHROPIC_API_KEY` (for standard API) in your environment vars",
                 llm_provider="anthropic",
                 model=model,
             )
@@ -395,7 +425,7 @@ class AnthropicModelInfo(BaseLLMModelInfo):
             computer_tool_used=computer_tool_used,
             prompt_caching_set=prompt_caching_set,
             pdf_used=pdf_used,
-            api_key=api_key,
+            api_key=api_key,  # Can be None when using OAuth
             file_id_used=file_id_used,
             web_search_tool_used=web_search_tool_used,
             is_vertex_request=optional_params.get("is_vertex_request", False),
@@ -407,6 +437,7 @@ class AnthropicModelInfo(BaseLLMModelInfo):
             effort_used=effort_used,
             code_execution_tool_used=code_execution_tool_used,
             container_with_skills_used=container_with_skills_used,
+            oauth_token=oauth_token,  # Pass OAuth token for Bearer auth
         )
 
         headers = {**headers, **anthropic_headers}
@@ -430,6 +461,97 @@ class AnthropicModelInfo(BaseLLMModelInfo):
         return api_key or get_secret_str("ANTHROPIC_API_KEY")
 
     @staticmethod
+    def get_oauth_token(oauth_token: Optional[str] = None) -> Optional[str]:
+        """
+        Get Anthropic OAuth token for subscription-based authentication.
+
+        This is used for Claude Code Max subscription authentication where
+        a Bearer token is used instead of an API key.
+
+        Token lookup order:
+        1. Explicit oauth_token parameter
+        2. ANTHROPIC_OAUTH_TOKEN environment variable
+        3. Claude Code credentials file:
+           - Linux: ~/.config/claude/.credentials.json
+           - macOS: Uses keychain (not supported here, use env var)
+
+        OAuth token takes priority over API key when both are configured.
+
+        Returns:
+            The OAuth token if configured, None otherwise.
+        """
+        from litellm.secret_managers.main import get_secret_str
+
+        # 1. Check explicit parameter
+        if oauth_token:
+            return oauth_token
+
+        # 2. Check environment variable
+        env_token = get_secret_str("ANTHROPIC_OAUTH_TOKEN")
+        if env_token:
+            return env_token
+
+        # 3. Try to load from Claude Code credentials file (Linux)
+        token_from_file = AnthropicModelInfo._load_claude_credentials_file()
+        if token_from_file:
+            return token_from_file
+
+        return None
+
+    @staticmethod
+    def _load_claude_credentials_file() -> Optional[str]:
+        """
+        Load OAuth token from Claude Code credentials file.
+
+        On Linux, Claude Code stores credentials in ~/.config/claude/.credentials.json
+        The file format is: {"claudeAiOauth": {"accessToken": "...", ...}}
+
+        Returns:
+            The access token if found, None otherwise.
+        """
+        import json
+        import os
+        from pathlib import Path
+
+        # Possible credential file locations
+        credential_paths = [
+            Path.home() / ".config" / "claude" / ".credentials.json",  # Linux
+            Path.home() / ".claude" / ".credentials.json",  # Alternative
+            Path.home() / ".claude" / "credentials.json",  # Alternative
+        ]
+
+        for cred_path in credential_paths:
+            if cred_path.exists():
+                try:
+                    with open(cred_path, "r") as f:
+                        creds = json.load(f)
+                    
+                    # Try different possible structures
+                    # Structure 1: {"claudeAiOauth": {"accessToken": "..."}}
+                    if "claudeAiOauth" in creds:
+                        oauth_data = creds["claudeAiOauth"]
+                        if isinstance(oauth_data, dict) and "accessToken" in oauth_data:
+                            return oauth_data["accessToken"]
+                    
+                    # Structure 2: {"accessToken": "..."}
+                    if "accessToken" in creds:
+                        return creds["accessToken"]
+                    
+                    # Structure 3: {"access_token": "..."}
+                    if "access_token" in creds:
+                        return creds["access_token"]
+                    
+                    # Structure 4: {"token": "..."}
+                    if "token" in creds:
+                        return creds["token"]
+
+                except (json.JSONDecodeError, IOError, KeyError):
+                    # File exists but couldn't be parsed, try next path
+                    continue
+
+        return None
+
+    @staticmethod
     def get_base_model(model: Optional[str] = None) -> Optional[str]:
         return model.replace("anthropic/", "") if model else None
 
@@ -438,13 +560,28 @@ class AnthropicModelInfo(BaseLLMModelInfo):
     ) -> List[str]:
         api_base = AnthropicModelInfo.get_api_base(api_base)
         api_key = AnthropicModelInfo.get_api_key(api_key)
-        if api_base is None or api_key is None:
+        oauth_token = AnthropicModelInfo.get_oauth_token()
+        
+        if api_base is None:
             raise ValueError(
-                "ANTHROPIC_API_BASE or ANTHROPIC_API_KEY is not set. Please set the environment variable, to query Anthropic's `/models` endpoint."
+                "ANTHROPIC_API_BASE is not set. Please set the environment variable."
             )
+        if not api_key and not oauth_token:
+            raise ValueError(
+                "ANTHROPIC_API_KEY or ANTHROPIC_OAUTH_TOKEN is not set. Please set the environment variable to query Anthropic's `/models` endpoint."
+            )
+        
+        # Build headers - prefer OAuth if available
+        headers = {"anthropic-version": "2023-06-01"}
+        if oauth_token:
+            headers["Authorization"] = f"Bearer {oauth_token}"
+            headers["anthropic-beta"] = "oauth-2025-04-20"
+        elif api_key:
+            headers["x-api-key"] = api_key
+            
         response = litellm.module_level_client.get(
             url=f"{api_base}/v1/models",
-            headers={"x-api-key": api_key, "anthropic-version": "2023-06-01"},
+            headers=headers,
         )
 
         try:

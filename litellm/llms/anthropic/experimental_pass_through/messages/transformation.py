@@ -65,11 +65,23 @@ class AnthropicMessagesConfig(BaseAnthropicMessagesConfig):
         api_base: Optional[str] = None,
     ) -> Tuple[dict, Optional[str]]:
         import os
+        from litellm.llms.anthropic.common_utils import AnthropicModelInfo
 
         if api_key is None:
             api_key = os.getenv("ANTHROPIC_API_KEY")
-        if "x-api-key" not in headers and api_key:
-            headers["x-api-key"] = api_key
+        oauth_token = AnthropicModelInfo.get_oauth_token()
+        
+        # Set auth header - prefer OAuth if available, otherwise use API key
+        if "Authorization" not in headers and "x-api-key" not in headers:
+            if oauth_token:
+                headers["Authorization"] = f"Bearer {oauth_token}"
+                # OAuth requires the oauth beta header
+                if "anthropic-beta" in headers:
+                    headers["anthropic-beta"] = headers["anthropic-beta"] + ",oauth-2025-04-20"
+                else:
+                    headers["anthropic-beta"] = "oauth-2025-04-20"
+            elif api_key:
+                headers["x-api-key"] = api_key
         if "anthropic-version" not in headers:
             headers["anthropic-version"] = DEFAULT_ANTHROPIC_API_VERSION
         if "content-type" not in headers:

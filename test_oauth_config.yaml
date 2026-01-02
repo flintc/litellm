@@ -1,0 +1,30 @@
+# Test config for Claude Code OAuth authentication
+# Set ANTHROPIC_OAUTH_TOKEN env var on the container to use subscription auth
+
+model_list:
+  # Claude 4.5 Opus - Most capable
+  - model_name: claude-opus
+    litellm_params:
+      model: anthropic/claude-opus-4-5-20251101
+      # No api_key - will use ANTHROPIC_OAUTH_TOKEN from environment
+
+  # Claude 4.5 Sonnet - Balanced performance
+  - model_name: claude-sonnet
+    litellm_params:
+      model: anthropic/claude-sonnet-4-5-20250929
+      # No api_key - will use ANTHROPIC_OAUTH_TOKEN from environment
+
+  # Claude 4.5 Haiku - Fast and efficient  
+  - model_name: claude-haiku
+    litellm_params:
+      model: anthropic/claude-haiku-4-5-20251001
+      # No api_key - will use ANTHROPIC_OAUTH_TOKEN from environment
+
+litellm_settings:
+  drop_params: true
+  
+general_settings:
+  master_key: sk-test-master-key-1234
+  store_model_in_db: true
+  store_prompts_in_spend_logs: true
+

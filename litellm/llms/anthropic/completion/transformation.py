@@ -91,16 +91,26 @@ class AnthropicTextConfig(BaseConfig):
         api_key: Optional[str] = None,
         api_base: Optional[str] = None,
     ) -> dict:
-        if api_key is None:
+        from litellm.llms.anthropic.common_utils import AnthropicModelInfo
+        
+        oauth_token = AnthropicModelInfo.get_oauth_token()
+        
+        if not api_key and not oauth_token:
             raise ValueError(
-                "Missing Anthropic API Key - A call is being made to anthropic but no key is set either in the environment variables or via params"
+                "Missing Anthropic credentials - A call is being made to anthropic but no key/token is set. "
+                "Please set either ANTHROPIC_API_KEY or ANTHROPIC_OAUTH_TOKEN"
             )
         _headers = {
             "accept": "application/json",
             "anthropic-version": "2023-06-01",
             "content-type": "application/json",
-            "x-api-key": api_key,
         }
+        # Use OAuth Bearer token if available, otherwise use API key
+        if oauth_token:
+            _headers["Authorization"] = f"Bearer {oauth_token}"
+            _headers["anthropic-beta"] = "oauth-2025-04-20"
+        elif api_key:
+            _headers["x-api-key"] = api_key
         headers.update(_headers)
         return headers
 

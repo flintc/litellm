@@ -86,19 +86,24 @@ class AnthropicFilesHandler:
         # Get Anthropic API credentials
         api_base = self.anthropic_model_info.get_api_base(api_base)
         api_key = api_key or self.anthropic_model_info.get_api_key()
+        oauth_token = self.anthropic_model_info.get_oauth_token()
 
-        if not api_key:
-            raise ValueError("Missing Anthropic API Key")
+        if not api_key and not oauth_token:
+            raise ValueError("Missing Anthropic credentials - set ANTHROPIC_API_KEY or ANTHROPIC_OAUTH_TOKEN")
 
         # Construct the Anthropic batch results URL
         results_url = f"{api_base.rstrip('/')}/v1/messages/batches/{batch_id}/results"
 
-        # Prepare headers
+        # Prepare headers - use OAuth if available, otherwise API key
         headers = {
             "accept": "application/json",
             "anthropic-version": "2023-06-01",
-            "x-api-key": api_key,
         }
+        if oauth_token:
+            headers["Authorization"] = f"Bearer {oauth_token}"
+            headers["anthropic-beta"] = "oauth-2025-04-20"
+        elif api_key:
+            headers["x-api-key"] = api_key
 
         # Make the request to Anthropic
         async_client = get_async_httpx_client(llm_provider=LlmProviders.ANTHROPIC)

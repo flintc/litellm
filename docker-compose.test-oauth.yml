@@ -1,0 +1,72 @@
+# Docker Compose for testing Claude Code OAuth authentication
+# 
+# Usage:
+#   1. First authenticate with Claude Code on the HOST machine:
+#      claude login   (or use existing ~/.config/claude/.credentials.json)
+#   2. Build and start: docker compose -f docker-compose.test-oauth.yml up --build -d
+#   3. Access UI at http://localhost:4000/ui
+#      Use master key: sk-test-master-key-1234
+#   4. Test with claude-sonnet, claude-opus, or claude-haiku models
+#
+# The container will automatically load credentials from:
+#   - ~/.config/claude/.credentials.json (mounted from host)
+#   - Or ANTHROPIC_OAUTH_TOKEN environment variable if set
+
+services:
+  litellm:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: litellm-oauth-test
+    volumes:
+      - ./test_oauth_config.yaml:/app/config.yaml
+      # Mount Claude credentials from host into container
+      # Linux path: ~/.config/claude/
+      # - ${HOME}/.config/claude:/root/.config/claude:ro
+      # Alternative: if credentials are in ~/.claude/ on host
+      # - ${HOME}/.claude:/root/.claude:ro
+    command:
+      - "--config=/app/config.yaml"
+      - "--detailed_debug"
+    ports:
+      - "4000:4000"
+    environment:
+      DATABASE_URL: "postgresql://llmproxy:dbpassword9090@db:5432/litellm"
+      STORE_MODEL_IN_DB: "True"
+      LITELLM_MASTER_KEY: "sk-test-master-key-1234"
+      # Optional: Set explicitly if not using credentials file
+      # ANTHROPIC_OAUTH_TOKEN: "your-token-here"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - python3 -c "import urllib.request; urllib.request.urlopen('http://localhost:4000/health/liveliness')"
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+  db:
+    image: postgres:16
+    restart: always
+    container_name: litellm_oauth_test_db
+    environment:
+      POSTGRES_DB: litellm
+      POSTGRES_USER: llmproxy
+      POSTGRES_PASSWORD: dbpassword9090
+    ports:
+      - "5433:5432"  # Different port to avoid conflicts
+    volumes:
+      - oauth_test_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -d litellm -U llmproxy"]
+      interval: 1s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  oauth_test_postgres_data:
+    driver: local
+

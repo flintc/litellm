@@ -40,12 +40,21 @@ class AnthropicSkillsConfig(BaseSkillsAPIConfig):
         if litellm_params:
             api_key = litellm_params.api_key
         api_key = AnthropicModelInfo.get_api_key(api_key)
+        oauth_token = AnthropicModelInfo.get_oauth_token()
 
-        if not api_key:
-            raise ValueError("ANTHROPIC_API_KEY is required for Skills API")
+        if not api_key and not oauth_token:
+            raise ValueError("ANTHROPIC_API_KEY or ANTHROPIC_OAUTH_TOKEN is required for Skills API")
 
-        # Add required headers
-        headers["x-api-key"] = api_key
+        # Add required headers - use OAuth if available, otherwise API key
+        if oauth_token:
+            headers["Authorization"] = f"Bearer {oauth_token}"
+            # OAuth requires the oauth beta header
+            if "anthropic-beta" in headers:
+                headers["anthropic-beta"] = headers["anthropic-beta"] + ",oauth-2025-04-20"
+            else:
+                headers["anthropic-beta"] = "oauth-2025-04-20"
+        elif api_key:
+            headers["x-api-key"] = api_key
         headers["anthropic-version"] = "2023-06-01"
         
         # Add beta header for skills API
