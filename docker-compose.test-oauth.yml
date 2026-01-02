@@ -1,30 +1,30 @@
 # Docker Compose for testing Claude Code OAuth authentication
 # 
 # Usage:
-#   1. First authenticate with Claude Code on the HOST machine:
-#      claude login   (or use existing ~/.config/claude/.credentials.json)
-#   2. Build and start: docker compose -f docker-compose.test-oauth.yml up --build -d
-#   3. Access UI at http://localhost:4000/ui
+#   1. Build and start: docker compose -f docker-compose.test-oauth.yml up --build -d
+#   2. Exec into container to authenticate with Claude Code:
+#      docker exec -it litellm-oauth-test claude login
+#   3. Credentials persist in the claude_credentials volume
+#   4. Access LiteLLM UI at http://localhost:4000/ui
 #      Use master key: sk-test-master-key-1234
-#   4. Test with claude-sonnet, claude-opus, or claude-haiku models
+#   5. Configure Claude Code to use this proxy:
+#      export ANTHROPIC_BASE_URL="http://localhost:4000"
+#      export ANTHROPIC_AUTH_TOKEN="sk-test-master-key-1234"
 #
-# The container will automatically load credentials from:
-#   - ~/.config/claude/.credentials.json (mounted from host)
+# The container loads OAuth credentials from:
+#   - ~/.claude/.credentials.json (persisted in docker volume)
 #   - Or ANTHROPIC_OAUTH_TOKEN environment variable if set
 
 services:
   litellm:
     build:
       context: .
-      dockerfile: Dockerfile
+      dockerfile: Dockerfile.oauth-test
     container_name: litellm-oauth-test
     volumes:
       - ./test_oauth_config.yaml:/app/config.yaml
-      # Mount Claude credentials from host into container
-      # Linux path: ~/.config/claude/
-      # - ${HOME}/.config/claude:/root/.config/claude:ro
-      # Alternative: if credentials are in ~/.claude/ on host
-      # - ${HOME}/.claude:/root/.claude:ro
+      # Persist Claude Code credentials in a named volume
+      - claude_credentials:/root/.claude
     command:
       - "--config=/app/config.yaml"
       - "--detailed_debug"
@@ -68,5 +68,7 @@ services:
 
 volumes:
   oauth_test_postgres_data:
+    driver: local
+  claude_credentials:
     driver: local
 
